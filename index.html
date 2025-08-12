@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PDF to Image Converter</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.11.338/pdf.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+        }
+        /* Custom styles for the file input */
+        .file-input-wrapper {
+            position: relative;
+            overflow: hidden;
+            display: inline-block;
+        }
+        .file-input-wrapper input[type=file] {
+            font-size: 100px;
+            position: absolute;
+            left: 0;
+            top: 0;
+            opacity: 0;
+            cursor: pointer;
+        }
+        .file-input-button {
+            cursor: pointer;
+        }
+    </style>
+</head>
+<body class="bg-gray-100 text-gray-800">
+
+    <div class="container mx-auto p-4 sm:p-6 lg:p-8">
+        <header class="text-center mb-8">
+            <h1 class="text-3xl sm:text-4xl font-bold text-gray-900">PDF to Image Converter</h1>
+            <p class="mt-2 text-md sm:text-lg text-gray-600">Upload a PDF and convert each page into a downloadable PNG image.</p>
+        </header>
+
+        <main>
+            <!-- File Upload Section -->
+            <div class="max-w-2xl mx-auto bg-white rounded-lg shadow-md p-6 text-center">
+                <div class="file-input-wrapper">
+                    <button id="file-select-button" class="file-input-button bg-blue-600 text-white font-semibold py-3 px-6 rounded-lg hover:bg-blue-700 transition-colors duration-300 shadow-sm">
+                        Select PDF File
+                    </button>
+                    <input type="file" id="pdf-file-input" accept=".pdf">
+                </div>
+                <p id="file-name" class="mt-4 text-gray-500">No file selected.</p>
+            </div>
+
+            <!-- Loading Indicator -->
+            <div id="loader" class="hidden text-center my-8">
+                <div class="inline-block animate-spin rounded-full h-12 w-12 border-b-4 border-blue-600"></div>
+                <p class="mt-4 text-lg font-medium">Processing PDF... Please wait.</p>
+            </div>
+            
+            <!-- Message for large files -->
+            <div id="processing-message" class="hidden text-center my-8 bg-blue-100 border border-blue-300 text-blue-800 px-4 py-3 rounded-lg max-w-2xl mx-auto">
+                <p>Larger files may take a few moments to render. Thank you for your patience.</p>
+            </div>
+
+            <!-- Image Output Section -->
+            <div id="image-output" class="mt-10 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6">
+                <!-- Generated images will be appended here -->
+            </div>
+        </main>
+    </div>
+
+    <script>
+        // Set the worker script location for pdf.js
+        pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.11.338/pdf.worker.min.js';
+
+        const fileInput = document.getElementById('pdf-file-input');
+        const fileSelectButton = document.getElementById('file-select-button');
+        const fileNameDisplay = document.getElementById('file-name');
+        const loader = document.getElementById('loader');
+        const processingMessage = document.getElementById('processing-message');
+        const imageOutput = document.getElementById('image-output');
+
+        // Trigger file input when the custom button is clicked
+        fileSelectButton.addEventListener('click', () => {
+            fileInput.click();
+        });
+
+        fileInput.addEventListener('change', handleFileSelect);
+
+        /**
+         * Handles the file selection event.
+         * @param {Event} event - The file input change event.
+         */
+        async function handleFileSelect(event) {
+            const file = event.target.files[0];
+            if (!file || file.type !== 'application/pdf') {
+                fileNameDisplay.textContent = 'Please select a valid PDF file.';
+                imageOutput.innerHTML = '';
+                return;
+            }
+
+            fileNameDisplay.textContent = `Selected: ${file.name}`;
+            imageOutput.innerHTML = ''; // Clear previous results
+            loader.classList.remove('hidden');
+            
+            if (file.size > 5 * 1024 * 1024) { // Show message for files larger than 5MB
+                processingMessage.classList.remove('hidden');
+            }
+
+            try {
+                const pdfData = await readFileAsArrayBuffer(file);
+                const pdf = await pdfjsLib.getDocument({ data: pdfData }).promise;
+                
+                const numPages = pdf.numPages;
+                for (let i = 1; i <= numPages; i++) {
+                    await renderPage(pdf, i);
+                }
+
+            } catch (error) {
+                console.error('Error processing PDF:', error);
+                imageOutput.innerHTML = `<p class="text-red-500 text-center col-span-full">Error processing PDF. Please try another file.</p>`;
+            } finally {
+                loader.classList.add('hidden');
+                processingMessage.classList.add('hidden');
+            }
+        }
+
+        /**
+         * Reads a file and returns it as an ArrayBuffer.
+         * @param {File} file - The file to read.
+         * @returns {Promise<ArrayBuffer>} A promise that resolves with the file's data.
+         */
+        function readFileAsArrayBuffer(file) {
+            return new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = () => resolve(reader.result);
+                reader.onerror = reject;
+                reader.readAsArrayBuffer(file);
+            });
+        }
+
+        /**
+         * Renders a single page of a PDF onto a canvas and creates a downloadable image.
+         * @param {PDFDocumentProxy} pdf - The PDF document object from pdf.js.
+         * @param {number} pageNum - The page number to render.
+         */
+        async function renderPage(pdf, pageNum) {
+            const page = await pdf.getPage(pageNum);
+            
+            // Use a higher scale for better image quality
+            const scale = 2.0;
+            const viewport = page.getViewport({ scale });
+
+            const canvas = document.createElement('canvas');
+            const context = canvas.getContext('2d');
+            canvas.height = viewport.height;
+            canvas.width = viewport.width;
+
+            const renderContext = {
+                canvasContext: context,
+                viewport: viewport
+            };
+
+            await page.render(renderContext).promise;
+
+            const imageUrl = canvas.toDataURL('image/png');
+            createImageCard(imageUrl, pageNum);
+        }
+
+        /**
+         * Creates a card containing the rendered image and a download button.
+         * @param {string} imageUrl - The data URL of the rendered image.
+         * @param {number} pageNum - The page number, used for the filename.
+         */
+        function createImageCard(imageUrl, pageNum) {
+            const card = document.createElement('div');
+            card.className = 'bg-white rounded-lg shadow-md p-4 flex flex-col items-center transition-transform transform hover:scale-105';
+
+            const img = document.createElement('img');
+            img.src = imageUrl;
+            img.alt = `Page ${pageNum}`;
+            img.className = 'rounded-md mb-4 border border-gray-200';
+
+            const pageLabel = document.createElement('p');
+            pageLabel.textContent = `Page ${pageNum}`;
+            pageLabel.className = 'font-semibold text-gray-700 mb-3';
+
+            const downloadLink = document.createElement('a');
+            downloadLink.href = imageUrl;
+            downloadLink.download = `page_${pageNum}.png`;
+            downloadLink.textContent = 'Download';
+            downloadLink.className = 'w-full text-center bg-green-500 text-white font-bold py-2 px-4 rounded-lg hover:bg-green-600 transition-colors duration-300';
+
+            card.appendChild(img);
+            card.appendChild(pageLabel);
+            card.appendChild(downloadLink);
+            imageOutput.appendChild(card);
+        }
+    </script>
+
+</body>
+</html>
